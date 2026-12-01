@@ -30,6 +30,10 @@ const pool = new Pool(
       }
 );
 
+pool.on('error', (error) => {
+  console.warn('PostgreSQL idle connection closed:', error.code || error.name);
+});
+
 const connectDatabase = async () => {
   try {
     await pool.query('SELECT NOW()');

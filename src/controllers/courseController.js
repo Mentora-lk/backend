@@ -427,23 +427,29 @@ const updateCourseFinancials = async (req, res, next) => {
 // GET /api/courses/stats
 const getPlatformStats = async (req, res, next) => {
   try {
-    const courseCount = await pool.query('SELECT COUNT(*) FROM courses');
-    const tutorCount = await pool.query('SELECT COUNT(*) FROM tutor_profiles');
-    const studentCount = await pool.query('SELECT COUNT(*) FROM users WHERE role = $1', ['student']);
-    const reviewCount = await pool.query('SELECT COUNT(*) FROM reviews');
-    const subjectCount = await pool.query(`SELECT COUNT(DISTINCT subject) FROM courses WHERE status = 'active'`);
+    const { rows: [stats] } = await pool.query(
+      `SELECT
+         (SELECT COUNT(*) FROM courses) AS courses,
+         (SELECT COUNT(*) FROM tutor_profiles) AS tutors,
+         (SELECT COUNT(*) FROM users WHERE role = $1) AS students,
+         (SELECT COUNT(*) FROM reviews) AS reviews,
+         (SELECT COUNT(DISTINCT subject) FROM courses WHERE status = 'active') AS subjects`,
+      ['student']
+    );
+    const totalTutors = Number(stats.tutors);
+    const totalStudents = Number(stats.students);
 
     res.json({
-      totalCourses: parseInt(courseCount.rows[0].count),
-      totalTutors: parseInt(tutorCount.rows[0].count),
-      totalStudents: parseInt(studentCount.rows[0].count),
-      totalReviews: parseInt(reviewCount.rows[0].count),
+      totalCourses: Number(stats.courses),
+      totalTutors,
+      totalStudents,
+      totalReviews: Number(stats.reviews),
       activeLearners: '5k+',
       successRate: '98%',
       // Landing page stat cards read these exact field names (src/services/classService.ts getPlatformStats)
-      activeTutors: parseInt(tutorCount.rows[0].count),
-      studentsEnrolled: parseInt(studentCount.rows[0].count),
-      subjectsAvailable: parseInt(subjectCount.rows[0].count),
+      activeTutors: totalTutors,
+      studentsEnrolled: totalStudents,
+      subjectsAvailable: Number(stats.subjects),
     });
   } catch (err) {
     next(err);
