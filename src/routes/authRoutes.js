@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const { registerStudent, registerTutor, loginUser, loginWithGoogle, deleteAccount, forgotPassword, resetPassword, sendEmailVerification, verifyEmailCode } = require('../controllers/authController');
+const { registerStudent, registerTutor, loginUser, loginWithGoogle, googleVerifyForSignup, deleteAccount, forgotPassword, resetPassword, sendEmailVerification, verifyEmailCode } = require('../controllers/authController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 const upload = multer({ storage: multer.memoryStorage() });
@@ -16,6 +16,7 @@ router.post(
 );
 router.post('/login', loginUser);
 router.post('/google', loginWithGoogle);
+router.post('/google/verify-signup', googleVerifyForSignup);
 router.post('/forgot-password', forgotPassword);
 router.post('/reset-password', resetPassword);
 router.delete('/account', protect, deleteAccount);

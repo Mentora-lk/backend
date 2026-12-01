@@ -1,4 +1,5 @@
 const { pool } = require('../config/db');
+const { uploadToCloudinary } = require('../utils/cloudinaryUpload');
 
 // schedule is stored as jsonb, e.g. {"Friday": ["5:00 PM","7:00 PM"]} — never render it
 // directly as a React child on the frontend, always summarize it into a string first.
@@ -159,6 +160,126 @@ const getAllTutors = (req, res) => {
   res.json({ message: 'Get all tutors' });
 };
 
+// GET /api/tutors/revenue-analytics (tutor only)
+//
+// Revenue is fully manual — the tutor logs their own income/outcome
+// (expense) entries in `tutor_transactions` (a general ledger, not tied to
+// any specific class) via the endpoints below, and this just aggregates
+// those entries. Nothing here is derived from enrollments/course fees.
+const getRevenueAnalytics = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const months = Math.min(Math.max(parseInt(req.query.months, 10) || 6, 1), 12);
+
+    const chartResult = await pool.query(`
+      SELECT
+        to_char(m.month, 'Mon') AS month,
+        EXTRACT(YEAR FROM m.month)::int AS year,
+        COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'income'), 0)::float AS income,
+        COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'outcome'), 0)::float AS outcome
+      FROM generate_series(
+             date_trunc('month', NOW()) - ($2 - 1) * interval '1 month',
+             date_trunc('month', NOW()),
+             interval '1 month'
+           ) AS m(month)
+      LEFT JOIN tutor_transactions t
+        ON t.tutor_id = $1 AND date_trunc('month', t.entry_date) = m.month
+      GROUP BY m.month
+      ORDER BY m.month
+    `, [userId, months]);
+
+    const monthlyChart = chartResult.rows.map(r => ({
+      month: r.month,
+      year: r.year,
+      income: Number(r.income),
+      outcome: Number(r.outcome),
+    }));
+
+    const currentMonthIncome = monthlyChart.length > 0 ? monthlyChart[monthlyChart.length - 1].income : 0;
+    const previousMonthIncome = monthlyChart.length > 1 ? monthlyChart[monthlyChart.length - 2].income : 0;
+    const revenueGrowthPercent = previousMonthIncome > 0
+      ? ((currentMonthIncome - previousMonthIncome) / previousMonthIncome) * 100
+      : (currentMonthIncome > 0 ? 100 : 0);
+
+    const totalsResult = await pool.query(`
+      SELECT
+        COALESCE(SUM(amount) FILTER (WHERE type = 'income'), 0)::float AS "totalRevenue",
+        COALESCE(SUM(amount) FILTER (WHERE type = 'outcome'), 0)::float AS "totalOutcome"
+      FROM tutor_transactions
+      WHERE tutor_id = $1
+    `, [userId]);
+    const { totalRevenue, totalOutcome } = totalsResult.rows[0];
+
+    const transactionsResult = await pool.query(`
+      SELECT id, type, amount::float AS amount, description, entry_date AS date
+      FROM tutor_transactions
+      WHERE tutor_id = $1
+      ORDER BY entry_date DESC, id DESC
+      LIMIT 100
+    `, [userId]);
+
+    res.json({
+      totalRevenue,
+      totalOutcome,
+      netProfit: totalRevenue - totalOutcome,
+      monthlyRevenue: currentMonthIncome,
+      revenueGrowthPercent,
+      monthlyChart,
+      transactions: transactionsResult.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/tutors/transactions (tutor only) — add one manual income or
+// outcome (expense) entry to the tutor's ledger.
+const addTransaction = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const { type, amount, description, date } = req.body;
+
+    if (type !== 'income' && type !== 'outcome') {
+      return res.status(400).json({ message: "Type must be 'income' or 'outcome'" });
+    }
+    if (amount === undefined || amount === null || isNaN(Number(amount)) || Number(amount) < 0) {
+      return res.status(400).json({ message: 'Amount must be a non-negative number' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO tutor_transactions (tutor_id, type, amount, description, entry_date, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, COALESCE($5, CURRENT_DATE), NOW(), NOW())
+       RETURNING id, type, amount::float AS amount, description, entry_date AS date`,
+      [userId, type, Number(amount), description || null, date || null]
+    );
+
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// DELETE /api/tutors/transactions/:id (tutor only)
+const deleteTransaction = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const { id } = req.params;
+
+    const result = await pool.query(
+      'DELETE FROM tutor_transactions WHERE id = $1 AND tutor_id = $2 RETURNING id',
+      [id, userId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: 'Transaction not found' });
+    }
+
+    res.json({ message: 'Transaction deleted' });
+  } catch (err) {
+    next(err);
+  }
+};
+
 
 // Get tutor profile data
 const getProfile = async (req, res, next) => {
@@ -179,6 +300,7 @@ const getProfile = async (req, res, next) => {
         COALESCE(tp.subject, '') as subject,
         COALESCE(tp.phone, '') as phone,
         COALESCE(tp.fee, '') as fee,
+        tp.profile_picture_url,
         tp.status as verification_status
       FROM users u
       LEFT JOIN tutor_profiles tp ON u.id = tp.user_id
@@ -217,6 +339,7 @@ const getProfile = async (req, res, next) => {
       education: profile.university || '',
       bio: profile.bio || '',
       fee: profile.fee || '',
+      profilePictureUrl: profile.profile_picture_url || null,
       verified: profile.verification_status === 'active',
       stats: {
         classesCount: stats.classesCount,
@@ -270,11 +393,155 @@ const updateProfile = async (req, res, next) => {
   }
 };
 
+// POST /api/tutors/profile-picture (tutor only) — same Cloudinary pattern
+// already used for the tutor-registration profile picture and class ad
+// banners: upload the file buffer to Cloudinary, then save the returned
+// secure_url on tutor_profiles.profile_picture_url so it displays wherever
+// that column is already read (this profile page, course detail pages, etc).
+const updateProfilePicture = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+
+    if (!req.file) {
+      return res.status(400).json({ message: 'No image file provided' });
+    }
+
+    const imageUrl = await uploadToCloudinary(req.file.buffer, 'mentora/profiles', req.file.originalname);
+
+    const checkProfile = await pool.query('SELECT id FROM tutor_profiles WHERE user_id = $1', [userId]);
+
+    if (checkProfile.rows.length > 0) {
+      await pool.query(
+        'UPDATE tutor_profiles SET profile_picture_url = $1 WHERE user_id = $2',
+        [imageUrl, userId]
+      );
+    } else {
+      await pool.query(
+        'INSERT INTO tutor_profiles (user_id, profile_picture_url) VALUES ($1, $2)',
+        [userId, imageUrl]
+      );
+    }
+
+    res.json({ profilePictureUrl: imageUrl });
+  } catch (err) {
+    console.error('Error in updateProfilePicture:', err);
+    next(err);
+  }
+};
+
+// GET /api/tutors/todos (tutor only) — the Profile page's "To Do List" tab.
+// Each row is a task the tutor is tracking for themselves (not tied to a
+// class or student): what to do, when it's due, how long it'll take.
+const getTodos = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const result = await pool.query(
+      `SELECT id, task, finish_time AS "finishTime", duration_minutes AS "durationMinutes", status
+       FROM tutor_todos
+       WHERE tutor_id = $1
+       ORDER BY (status = 'completed') ASC, finish_time ASC NULLS LAST, id DESC`,
+      [userId]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/tutors/todos (tutor only)
+const addTodo = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const { task, finishTime, durationMinutes } = req.body;
+
+    if (!task || !task.trim()) {
+      return res.status(400).json({ message: 'Task description is required' });
+    }
+    if (durationMinutes !== undefined && durationMinutes !== null && durationMinutes !== '' &&
+        (isNaN(Number(durationMinutes)) || Number(durationMinutes) < 0)) {
+      return res.status(400).json({ message: 'Duration must be a non-negative number of minutes' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO tutor_todos (tutor_id, task, finish_time, duration_minutes, status, "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, 'pending', NOW(), NOW())
+       RETURNING id, task, finish_time AS "finishTime", duration_minutes AS "durationMinutes", status`,
+      [
+        userId,
+        task.trim(),
+        finishTime || null,
+        durationMinutes !== undefined && durationMinutes !== null && durationMinutes !== '' ? Number(durationMinutes) : null,
+      ]
+    );
+
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// PATCH /api/tutors/todos/:id (tutor only) — toggles between pending/completed.
+const updateTodoStatus = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (status !== 'pending' && status !== 'completed') {
+      return res.status(400).json({ message: "Status must be 'pending' or 'completed'" });
+    }
+
+    const result = await pool.query(
+      `UPDATE tutor_todos SET status = $1, "updatedAt" = NOW()
+       WHERE id = $2 AND tutor_id = $3
+       RETURNING id, task, finish_time AS "finishTime", duration_minutes AS "durationMinutes", status`,
+      [status, id, userId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: 'Task not found' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// DELETE /api/tutors/todos/:id (tutor only)
+const deleteTodo = async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const { id } = req.params;
+
+    const result = await pool.query(
+      'DELETE FROM tutor_todos WHERE id = $1 AND tutor_id = $2 RETURNING id',
+      [id, userId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: 'Task not found' });
+    }
+
+    res.json({ message: 'Task deleted' });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getAllTutors,
   getDashboardData,
   getTutorRequests,
   getProfile,
-  updateProfile
+  updateProfile,
+  updateProfilePicture,
+  getRevenueAnalytics,
+  addTransaction,
+  deleteTransaction,
+  getTodos,
+  addTodo,
+  updateTodoStatus,
+  deleteTodo,
 };
 
