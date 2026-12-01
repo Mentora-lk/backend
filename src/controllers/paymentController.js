@@ -14,13 +14,36 @@ const { uploadToCloudinary } = require('../utils/cloudinaryUpload');
 const { toScheduleJsonb } = require('./courseController');
 const { config, formatAmount, generateCheckoutHash, verifyNotifySignature } = require('../config/payhere');
 
+const withPaymentTransaction = async (operation) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await operation(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
 // POST /api/payments/ad/initiate (tutor only)
 const initiateAdPayment = async (req, res, next) => {
   try {
-    const { title, subject, description, fee, schedule, medium, grade } = req.body;
+    const { title, subject, description, fee, schedule, medium, grade, mode = 'both' } = req.body;
 
     if (!title || !subject || !fee) {
       return res.status(400).json({ message: 'Title, subject, and fee are required' });
+    }
+
+    if (!['online', 'offline', 'both'].includes(mode)) {
+      return res.status(400).json({ message: 'Invalid class mode' });
+    }
+
+    if (!config.merchantId || !config.merchantSecret) {
+      return res.status(503).json({ message: 'PayHere checkout is unavailable' });
     }
 
     const tutorId = req.user.id;
@@ -30,26 +53,6 @@ const initiateAdPayment = async (req, res, next) => {
       imageUrl = await uploadToCloudinary(req.file.buffer, 'mentora/ad-banners', req.file.originalname);
     }
 
-    // Stage the ad — it only reaches the public `courses` table once the
-    // PayHere webhook confirms payment (see handlePayhereNotify below).
-    const adResult = await pool.query(
-      `INSERT INTO poatad
-        (tutor_id, title, subject, description, fee, schedule, grade, medium, image, status, "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_payment', NOW(), NOW())
-       RETURNING *`,
-      [tutorId, title, subject, description || '', fee, toScheduleJsonb(schedule), grade || '', medium || '', imageUrl]
-    );
-    const ad = adResult.rows[0];
-
-    const orderId = `AD-${ad.id}-${Date.now()}`;
-    const amount = formatAmount(config.adPostFee);
-
-    await pool.query(
-      `INSERT INTO tutor_payments (tutor_id, ad_id, order_id, amount, currency, status, "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, $5, 'PENDING', NOW(), NOW())`,
-      [tutorId, ad.id, orderId, amount, config.currency]
-    );
-
     // Billing details PayHere's checkout form requires.
     const [profileResult, userResult] = await Promise.all([
       pool.query('SELECT full_name, phone, address, city, email FROM tutor_profiles WHERE user_id = $1', [tutorId]),
@@ -58,6 +61,29 @@ const initiateAdPayment = async (req, res, next) => {
     const profile = profileResult.rows[0] || {};
     const trim = (v) => (typeof v === 'string' ? v.trim() : v);
     const [firstName, ...rest] = (trim(profile.full_name) || 'Mentora Tutor').split(/\s+/);
+
+    const { ad, orderId, amount } = await withPaymentTransaction(async (client) => {
+      // Stage the ad — it only reaches the public `courses` table once the
+      // PayHere webhook confirms payment (see handlePayhereNotify below).
+      const adResult = await client.query(
+        `INSERT INTO poatad
+          (tutor_id, title, subject, description, fee, schedule, grade, medium, image, mode, status, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending_payment', NOW(), NOW())
+         RETURNING *`,
+        [tutorId, title, subject, description || '', fee, toScheduleJsonb(schedule), grade || '', medium || '', imageUrl, mode]
+      );
+      const ad = adResult.rows[0];
+
+      const orderId = `AD-${ad.id}-${Date.now()}`;
+      const amount = formatAmount(config.adPostFee);
+
+      await client.query(
+        `INSERT INTO tutor_payments (tutor_id, ad_id, order_id, amount, currency, status, "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 'PENDING', NOW(), NOW())`,
+        [tutorId, ad.id, orderId, amount, config.currency]
+      );
+      return { ad, orderId, amount };
+    });
 
     res.status(201).json({
       adId: ad.id,
@@ -87,21 +113,21 @@ const initiateAdPayment = async (req, res, next) => {
 // below — copies a staged `poatad` draft into the live `courses` table and
 // marks the order COMPLETED. Caller must already have confirmed the order is
 // genuinely PENDING (both call sites below do this before invoking it).
-const publishAdForPayment = async (payment, paymentId) => {
-  const adResult = await pool.query('SELECT * FROM poatad WHERE id = $1', [payment.ad_id]);
+const publishAdForPayment = async (client, payment, paymentId) => {
+  const adResult = await client.query('SELECT * FROM poatad WHERE id = $1', [payment.ad_id]);
   const ad = adResult.rows[0];
-  if (!ad) return null;
+  if (!ad) throw new Error('Payment draft was not found');
 
-  const courseResult = await pool.query(
+  const courseResult = await client.query(
     `INSERT INTO courses
       (tutor_id, title, subject, description, fee, schedule, mode, location, max_students, status, image, grade, medium, "createdAt", "updatedAt")
-     VALUES ($1, $2, $3, $4, $5, $6, 'both', 'Remote', 50, 'active', $7, $8, $9, NOW(), NOW())
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'Remote', 50, 'active', $8, $9, $10, NOW(), NOW())
      RETURNING id`,
-    [ad.tutor_id, ad.title, ad.subject, ad.description, ad.fee, ad.schedule, ad.image, ad.grade, ad.medium]
+    [ad.tutor_id, ad.title, ad.subject, ad.description, ad.fee, ad.schedule, ad.mode || 'both', ad.image, ad.grade, ad.medium]
   );
 
-  await pool.query(`UPDATE poatad SET status = 'published', "updatedAt" = NOW() WHERE id = $1`, [ad.id]);
-  await pool.query(
+  await client.query(`UPDATE poatad SET status = 'published', "updatedAt" = NOW() WHERE id = $1`, [ad.id]);
+  await client.query(
     `UPDATE tutor_payments SET status = 'COMPLETED', payment_id = $1, course_id = $2, "updatedAt" = NOW() WHERE id = $3`,
     [paymentId || null, courseResult.rows[0].id, payment.id]
   );
@@ -113,39 +139,33 @@ const publishAdForPayment = async (payment, paymentId) => {
 // this directly (no session/JWT available), so trust is established purely
 // via the md5 signature instead of the `protect` middleware.
 const handlePayhereNotify = async (req, res) => {
-  const { merchant_id, order_id, payhere_amount, payhere_currency, status_code, md5sig, payment_id } = req.body;
-
   try {
+    const { merchant_id, order_id, payhere_amount, payhere_currency, status_code, md5sig, payment_id } = req.body || {};
     if (!verifyNotifySignature({ merchant_id, order_id, payhere_amount, payhere_currency, status_code, md5sig })) {
       console.warn('⚠️  PayHere notify: signature verification failed for order', order_id);
       return res.status(400).send('Invalid signature');
     }
 
-    const paymentResult = await pool.query('SELECT * FROM tutor_payments WHERE order_id = $1', [order_id]);
-    const payment = paymentResult.rows[0];
-    if (!payment) {
-      console.warn('⚠️  PayHere notify: unknown order_id', order_id);
-      return res.status(404).send('Order not found');
-    }
-
-    // PayHere may retry the webhook — make sure we only publish the ad once.
-    if (payment.status !== 'PENDING') {
-      return res.status(200).send('OK');
-    }
-
-    if (status_code === '2') {
-      await publishAdForPayment(payment, payment_id);
-    } else if (status_code !== '0') {
-      // -1 cancelled, -2 failed, -3 chargedback. (status_code '0' = still
-      // pending on PayHere's side, e.g. bank processing — leave as PENDING.)
-      await pool.query(
-        `UPDATE tutor_payments SET status = 'FAILED', payment_id = $1, "updatedAt" = NOW() WHERE id = $2`,
-        [payment_id || null, payment.id]
-      );
-      await pool.query(`UPDATE poatad SET status = 'payment_failed', "updatedAt" = NOW() WHERE id = $1`, [payment.ad_id]);
-    }
-
-    res.status(200).send('OK');
+    const result = await withPaymentTransaction(async (client) => {
+      const { rows: [payment] } = await client.query('SELECT * FROM tutor_payments WHERE order_id = $1 FOR UPDATE', [order_id]);
+      if (!payment) return { status: 404, message: 'Order not found' };
+      if (formatAmount(payment.amount) !== formatAmount(payhere_amount) || payment.currency !== payhere_currency) {
+        return { status: 400, message: 'Order amount or currency does not match' };
+      }
+      if (payment.status === 'PENDING') {
+        if (status_code === '2') {
+          await publishAdForPayment(client, payment, payment_id);
+        } else if (['-1', '-2', '-3'].includes(status_code)) {
+          await client.query(
+            `UPDATE tutor_payments SET status = 'FAILED', payment_id = $1, "updatedAt" = NOW() WHERE id = $2`,
+            [payment_id || null, payment.id]
+          );
+          await client.query(`UPDATE poatad SET status = 'payment_failed', "updatedAt" = NOW() WHERE id = $1`, [payment.ad_id]);
+        }
+      }
+      return { status: 200, message: 'OK' };
+    });
+    res.status(result.status).send(result.message);
   } catch (err) {
     console.error('PayHere notify handler error:', err);
     // 500 so PayHere retries the webhook later instead of losing the event.
@@ -189,20 +209,18 @@ const devCompleteAdPayment = async (req, res, next) => {
 
   try {
     const { orderId } = req.params;
-    const paymentResult = await pool.query(
-      'SELECT * FROM tutor_payments WHERE order_id = $1 AND tutor_id = $2',
-      [orderId, req.user.id]
-    );
-    const payment = paymentResult.rows[0];
-    if (!payment) {
-      return res.status(404).json({ message: 'Payment not found' });
-    }
-    if (payment.status !== 'PENDING') {
-      return res.status(200).json({ status: payment.status, course_id: payment.course_id });
-    }
-
-    const courseId = await publishAdForPayment(payment, `DEV-${Date.now()}`);
-    res.json({ status: 'COMPLETED', course_id: courseId });
+    const result = await withPaymentTransaction(async (client) => {
+      const { rows: [payment] } = await client.query(
+        'SELECT * FROM tutor_payments WHERE order_id = $1 AND tutor_id = $2 FOR UPDATE',
+        [orderId, req.user.id]
+      );
+      if (!payment) return null;
+      if (payment.status !== 'PENDING') return { status: payment.status, course_id: payment.course_id };
+      const courseId = await publishAdForPayment(client, payment, `DEV-${Date.now()}`);
+      return { status: 'COMPLETED', course_id: courseId };
+    });
+    if (!result) return res.status(404).json({ message: 'Payment not found' });
+    res.json(result);
   } catch (err) {
     next(err);
   }

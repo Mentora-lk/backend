@@ -41,7 +41,7 @@ const generateCheckoutHash = (orderId, amount) => {
 
 // Verifies the md5sig PayHere sends to the notify_url webhook.
 const verifyNotifySignature = ({ merchant_id, order_id, payhere_amount, payhere_currency, status_code, md5sig }) => {
-  if (!merchant_id || !order_id || !payhere_amount || !payhere_currency || !status_code || !md5sig) {
+  if (!config.merchantId || !config.merchantSecret || merchant_id !== config.merchantId || !order_id || !payhere_amount || !payhere_currency || !status_code || !md5sig) {
     return false;
   }
 

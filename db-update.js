@@ -70,6 +70,15 @@ async function updateDb() {
                 UNIQUE(deadline_id, student_id)
             );
         `);
+        await db.query(`
+            ALTER TABLE IF EXISTS poatad
+            ADD COLUMN IF NOT EXISTS mode TEXT DEFAULT 'both';
+        `);
+
+        await db.query(`
+            ALTER TABLE IF EXISTS tutor_payments
+            ADD COLUMN IF NOT EXISTS course_id INTEGER REFERENCES courses(id);
+        `);
     } catch (error) {
         console.error("Error updating database:", error);
         process.exitCode = 1;
