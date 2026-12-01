@@ -1,5 +1,6 @@
 // Student Community Routes
 const express = require('express');
+const multer = require('multer');
 const {
   discoverCommunities,
   requestCommunityAccess,
@@ -12,11 +13,17 @@ const {
   getCommunityFeed,
   togglePostReaction,
   downloadMaterial,
+  dismissDeclinedRequest,
+  getPostComments,
+  addPostComment,
+  deletePostComment,
+  submitAssignment,
 } = require('../controllers/studentCommunityController');
 const { protect } = require('../middleware/authMiddleware');
 const { restrictTo } = require('../middleware/roleMiddleware');
 
 const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 // All routes below require a valid JWT and the 'student' role
 router.use(protect, restrictTo('student'));
@@ -48,5 +55,11 @@ router.post('/posts/:id/react', togglePostReaction);
 // ── Material Download ─────────────────────────────────────────────────────────
 // GET  /api/student/posts/:id/download
 router.get('/posts/:id/download', downloadMaterial);
+
+router.delete('/communities/:id/request/declined', dismissDeclinedRequest);
+router.get('/posts/:id/comments', getPostComments);
+router.post('/posts/:id/comments', addPostComment);
+router.delete('/posts/:postId/comments/:commentId', deletePostComment);
+router.post('/deadlines/:id/submit', upload.single('file'), submitAssignment);
 
 module.exports = router;
