@@ -4,6 +4,7 @@ const { pool } = require('../config/db');
 const sendEmail = require('../utils/sendEmail');
 const enrollmentEmailTemplate = require('../utils/enrollmentEmailTemplate');
 const enrollmentStatusEmailTemplate = require('../utils/enrollmentStatusEmailTemplate');
+const { createNotification } = require('./notificationController');
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -43,7 +44,6 @@ async function fetchEnrollmentWithCourse(id) {
   );
   return result.rows[0];
 }
-const { createNotification } = require('./notificationController');
 
 //!POST /api/enrollments
 const createEnrollment = async (req, res, next) => {
@@ -149,7 +149,7 @@ const createEnrollment = async (req, res, next) => {
     // ── Notify tutor in-app (real-time via socket + persisted row) ─────────
     try {
       await createNotification({
-        io: req.app.locals.io,
+        io: req.app?.locals?.io,
         userId: course.tutor_id,
         type: 'enrollment_request',
         title: 'New enrollment request',
@@ -167,7 +167,7 @@ const createEnrollment = async (req, res, next) => {
     // display shape — avatar color, "X mins ago" text, etc. — is computed
     // server-side in tutorController.getTutorRequests()); the frontend just
     // refetches on this signal rather than duplicating that formatting here.
-    const io = req.app.locals.io;
+    const io = req.app?.locals?.io;
     if (io) {
       io.to(`user:${course.tutor_id}`).emit('new_enrollment_request', { enrollmentId: enrollment.id });
     }
@@ -389,7 +389,7 @@ const updateEnrollmentStatus = async (req, res, next) => {
     }
 
     // ── Push a live update to the student's dashboard ──────────────────────
-    const io = req.app.locals.io;
+    const io = req.app?.locals?.io;
     if (io) {
       io.to(`user:${enrollment.student_id}`).emit('enrollment_status_updated', enrollment);
     }
@@ -400,7 +400,7 @@ const updateEnrollmentStatus = async (req, res, next) => {
         const courseResult = await pool.query('SELECT title FROM courses WHERE id = $1', [enrollment.class_id]);
         const courseTitle = courseResult.rows[0]?.title || 'the class';
         await createNotification({
-          io: req.app.locals.io,
+          io: req.app?.locals?.io,
           userId: enrollment.student_id,
           type: 'enrollment_status',
           title: status === 'approved' ? 'Enrollment approved' : 'Enrollment rejected',
@@ -456,7 +456,7 @@ const deleteEnrollment = async (req, res, next) => {
     // Tell the tutor's Requests page in real time so a cancelled request
     // disappears from their list/badge immediately instead of only on
     // their next manual refresh.
-    const io = req.app.locals.io;
+    const io = req.app?.locals?.io;
     if (io) {
       io.to(`user:${enrollment.tutor_id}`).emit('enrollment_cancelled', {
         enrollmentId: enrollment.id,

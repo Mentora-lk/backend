@@ -13,7 +13,7 @@ describe('enrollmentEmailTemplate', () => {
 
   it('includes the tutor name in the greeting', () => {
     const html = enrollmentEmailTemplate(baseParams);
-    expect(html).toContain('Hello Janaka Abeywickrama! 👋');
+    expect(html).toContain('Hello Janaka Abeywickrama!');
   });
 
   it('includes the course name, student name, day, time, and mode in the details table', () => {

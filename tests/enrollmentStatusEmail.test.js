@@ -1,3 +1,4 @@
+jest.mock('../src/controllers/notificationController', () => ({ createNotification: jest.fn() }));
 jest.mock('../src/config/db', () => ({
   pool: { query: jest.fn() },
 }));
@@ -31,6 +32,7 @@ const approvedEnrollment = {
 describe('updateEnrollmentStatus — student notification email', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    pool.query.mockReset();
     enrollmentStatusEmailTemplate.mockReturnValue('<html>mock</html>');
     sendEmail.mockResolvedValue(undefined);
     jest.spyOn(console, 'log').mockImplementation(() => {});

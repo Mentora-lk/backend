@@ -1,3 +1,4 @@
+jest.mock('../src/controllers/notificationController', () => ({ createNotification: jest.fn() }));
 jest.mock('../src/config/db', () => ({
   pool: { query: jest.fn() },
 }));
@@ -33,6 +34,7 @@ const validBody = {
 describe('createEnrollment — tutor notification email', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    pool.query.mockReset();
     enrollmentEmailTemplate.mockReturnValue('<html>mock</html>');
     sendEmail.mockResolvedValue(undefined);
     // The controller logs status via console.log/warn on every branch —
