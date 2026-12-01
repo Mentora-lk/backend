@@ -40,6 +40,7 @@ const initSocket = (httpServer, app) => {
 
     try {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (!decoded.id || decoded.purpose) return next(new Error('Invalid session token'));
       // Attach decoded payload (id, role) so event handlers can use it
       socket.user = decoded;
       next();
