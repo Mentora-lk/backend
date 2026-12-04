@@ -1,13 +1,11 @@
 const db = require('../config/db');
+const normalizeEmail = require('../utils/normalizeEmail');
 
 // Email addresses are case-insensitive in practice, but every lookup here is a
 // plain `WHERE email = $1`. Without normalising, an account stored as
 // "Ryan@gmail.com" can't be found by "ryan@gmail.com" — login returns
 // "Invalid credentials" despite a correct password, and a password reset
-// silently targets nothing. Normalising in the model (rather than in each
-// controller) keeps the write and read paths in agreement for every caller,
-// including googleAuthService.
-const normalizeEmail = (email) => (typeof email === 'string' ? email.trim().toLowerCase() : email);
+// silently targets nothing. Apply the same normalization to account reads and writes.
 
 const createUserAccount = async (email, passwordHash, role) => {
     const result = await db.query(
@@ -36,7 +34,7 @@ const findFullNameByUser = async (userId, role) => {
 const createStudentProfile = async (userId, data) => {
     const { fullName, school, age, language, gradeLevel, address } = data;
     const result = await db.query(
-        `INSERT INTO student_profiles (user_id, full_name, school_institute, age, language, grade_level, address) 
+        `INSERT INTO student_profiles (user_id, full_name, school_institute, age, language, grade_level, address)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
         [userId, fullName, school, age, language, gradeLevel, address]
     );
@@ -52,9 +50,9 @@ const createTutorProfile = async (userId, data) => {
 
     const result = await db.query(
         `INSERT INTO tutor_profiles (
-            user_id, full_name, dob, gender, city, email, address, 
-            profile_picture_url, banner_url, university, degree_title, 
-            graduation_year, experience, subject, grade_range, level, 
+            user_id, full_name, dob, gender, city, email, address,
+            profile_picture_url, banner_url, university, degree_title,
+            graduation_year, experience, subject, grade_range, level,
             medium, class_type, description
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
@@ -152,7 +150,7 @@ const updatePassword = async (userId, newPasswordHash) => {
 
 const getStudentProfile = async (userId) => {
     const result = await db.query(
-        `SELECT u.email, u.role, sp.full_name, sp.school_institute, sp.age, sp.language, sp.grade_level, sp.address, sp.phone, sp.bio, sp.profile_picture_url 
+        `SELECT u.email, u.role, sp.full_name, sp.school_institute, sp.age, sp.language, sp.grade_level, sp.address, sp.phone, sp.bio, sp.profile_picture_url
          FROM users u
          LEFT JOIN student_profiles sp ON u.id = sp.user_id
          WHERE u.id = $1`,
@@ -163,10 +161,10 @@ const getStudentProfile = async (userId) => {
 
 const updateStudentProfile = async (userId, data) => {
     const { fullName, school, age, language, gradeLevel, address, phone, bio, profilePictureUrl } = data;
-    
+
     // 1. Try to update existing profile
     const result = await db.query(
-        `UPDATE student_profiles 
+        `UPDATE student_profiles
          SET full_name = COALESCE($2, full_name),
              school_institute = COALESCE($3, school_institute),
              age = COALESCE($4, age),
@@ -261,13 +259,17 @@ const updateTutorProfile = async (userId, data) => {
     return result.rows[0];
 };
 
+const countEnrollments = (studentId) => {
+  return db.query('SELECT COUNT(*) FROM enrollments WHERE student_id = $1', [studentId]);
+};
+
 module.exports = {
+    countEnrollments,
     createUserAccount,
     findUserByEmail,
     findFullNameByUser,
     createStudentProfile,
     createTutorProfile,
-    normalizeEmail,
     savePasswordResetToken,
     findUserByEmailAndResetToken,
     findUserByEmailAndResetTokenIgnoringExpiry,

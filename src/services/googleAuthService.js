@@ -2,7 +2,7 @@ const { OAuth2Client } = require('google-auth-library');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const userModel = require('../models/userModel');
+const userRepository = require('../repositories/userRepository');
 const { generateToken } = require('../utils/jwtHelper');
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -13,7 +13,7 @@ const SIGNUP_TICKET_TTL = '15m';
 /**
  * Thrown when a valid Google ID token is presented, no Mentora account
  * exists for that email, and no role was supplied to create one. The
- * controller maps this to a 404 so the frontend can prompt for a role
+ * authentication service maps this to a 404 so the frontend can prompt for a role
  * and retry.
  */
 class GoogleAccountNotFoundError extends Error {}
@@ -46,7 +46,7 @@ const verifyGoogleToken = async (idToken) => {
  * creates nothing. Used by the "Sign up with Google" button on the
  * student/tutor detail forms: the account is only actually created when
  * the user finishes filling in and submits that form (see
- * authController.registerStudent/registerTutor's googleSignupToken
+ * authService.registerStudent/registerTutor's googleSignupToken
  * handling), not here.
  *
  * Returns a short-lived signed "signup ticket" (googleSignupToken) that
@@ -60,7 +60,7 @@ const verifyGoogleEmailForSignup = async (idToken, role) => {
 
     const payload = await verifyGoogleToken(idToken);
 
-    const existingUser = await userModel.findUserByEmail(payload.email);
+    const existingUser = await userRepository.findUserByEmail(payload.email);
     if (existingUser) {
         throw new GoogleAccountExistsError('An account already exists for this email. Please log in instead.');
     }
@@ -89,38 +89,38 @@ const createUserFromGoogle = async (payload, role) => {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(randomPassword, salt);
 
-    const user = await userModel.createUserAccount(payload.email, passwordHash, role);
+    const user = await userRepository.createUserAccount(payload.email, passwordHash, role);
     const fullName = payload.name || payload.email;
 
     if (role === 'student') {
-        await userModel.createStudentProfile(user.id, {
-            fullName,
-            school: null,
-            age: null,
-            language: null,
-            gradeLevel: null,
-            address: null,
+        await userRepository.createStudentProfile(user.id, {
+          fullName,
+          school: null,
+          age: null,
+          language: null,
+          gradeLevel: null,
+          address: null,
         });
     } else if (role === 'tutor') {
-        await userModel.createTutorProfile(user.id, {
-            fullName,
-            dob: null,
-            gender: null,
-            city: null,
-            email: payload.email,
-            address: null,
-            profilePictureUrl: payload.picture || null,
-            bannerUrl: null,
-            university: null,
-            degreeTitle: null,
-            graduationYear: null,
-            experience: null,
-            subjects: null,
-            gradeRange: null,
-            level: null,
-            medium: null,
-            classType: null,
-            description: null,
+        await userRepository.createTutorProfile(user.id, {
+          fullName,
+          dob: null,
+          gender: null,
+          city: null,
+          email: payload.email,
+          address: null,
+          profilePictureUrl: payload.picture || null,
+          bannerUrl: null,
+          university: null,
+          degreeTitle: null,
+          graduationYear: null,
+          experience: null,
+          subjects: null,
+          gradeRange: null,
+          level: null,
+          medium: null,
+          classType: null,
+          description: null,
         });
     }
 
@@ -140,7 +140,7 @@ const createUserFromGoogle = async (payload, role) => {
 const loginWithGoogleIdToken = async (idToken, role) => {
     const payload = await verifyGoogleToken(idToken);
 
-    let user = await userModel.findUserByEmail(payload.email);
+    let user = await userRepository.findUserByEmail(payload.email);
     let isNewUser = false;
     let fullName;
 
@@ -155,7 +155,7 @@ const loginWithGoogleIdToken = async (idToken, role) => {
         isNewUser = true;
         fullName = payload.name || payload.email;
     } else {
-        fullName = await userModel.findFullNameByUser(user.id, user.role);
+        fullName = await userRepository.findFullNameByUser(user.id, user.role);
     }
 
     return {

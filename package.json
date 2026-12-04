@@ -7,7 +7,7 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "test": "jest",
-    "test:coverage": "jest --coverage --collectCoverageFrom=\"src/utils/sendEmail.js\" --collectCoverageFrom=\"src/utils/enrollmentEmailTemplate.js\" --collectCoverageFrom=\"src/controllers/enrollmentController.js\" --collectCoverageFrom=\"src/jobs/weeklyReminderJob.js\" --collectCoverageFrom=\"src/utils/weeklyReminderEmailTemplate.js\""
+    "test:coverage": "jest --coverage --collectCoverageFrom=\"src/utils/sendEmail.js\" --collectCoverageFrom=\"src/utils/enrollmentEmailTemplate.js\" --collectCoverageFrom=\"src/controllers/enrollmentController.js\" --collectCoverageFrom=\"src/services/enrollmentService.js\" --collectCoverageFrom=\"src/jobs/weeklyReminderJob.js\" --collectCoverageFrom=\"src/services/weeklyReminderService.js\" --collectCoverageFrom=\"src/utils/weeklyReminderEmailTemplate.js\""
   },
   "keywords": [
     "tutoring",

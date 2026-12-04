@@ -1,8 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const { getRecommendations } = require('../controllers/recommendationController');
+const { getRecommendations, getStatus } = require('../controllers/recommendationController');
 
-router.get('/', (_req, res) => res.json({ status: 'success', endpoint: 'POST /api/recommendations' }));
+router.get('/', getStatus);
 router.post('/', getRecommendations);
 router.post('/generate', getRecommendations);
 

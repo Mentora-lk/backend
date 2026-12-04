@@ -1,7 +1,7 @@
 // Recommendation Service — matches students to tutors/courses using a
 // weighted rule-based score, then generates a personalized explanation via
 // Gemini (if GEMINI_API_KEY is set) or a deterministic template otherwise.
-const { pool } = require('../config/db');
+const recommendationRepository = require('../repositories/recommendationRepository');
 
 const SUBJECT_ALIASES = { maths: 'mathematics', math: 'mathematics' };
 const DAY_MAP = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' };
@@ -178,13 +178,7 @@ const getRecommendedCourses = async (preferences = {}) => {
     city: preferences.city || null,
   };
 //!to get active courses
-  const result = await pool.query(
-    `SELECT c.*, tp.full_name, tp.university, tp.degree_title, tp.city AS tutor_city,
-            tp.profile_picture_url, tp.experience
-     FROM courses c
-     LEFT JOIN tutor_profiles tp ON c.tutor_id = tp.user_id
-     WHERE c.status = 'active'`
-  );
+  const result = await recommendationRepository.listActiveCourses();
 
   const candidates = result.rows.filter((c) => subjectMatches(c.subject, prefs.subjects));
 

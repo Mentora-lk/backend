@@ -1,4 +1,4 @@
-jest.mock('../src/controllers/notificationController', () => ({ createNotification: jest.fn() }));
+jest.mock('../src/services/notificationService', () => ({ createNotification: jest.fn() }));
 jest.mock('../src/config/db', () => ({
   pool: { query: jest.fn() },
 }));

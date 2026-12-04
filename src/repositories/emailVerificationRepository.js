@@ -1,8 +1,7 @@
 const db = require('../config/db');
-const { normalizeEmail } = require('./userModel');
+const normalizeEmail = require('../utils/normalizeEmail');
 
 const MAX_VERIFY_ATTEMPTS = 5;
-const VERIFIED_GRACE_MS = 60 * 60 * 1000; // 1 hour — long enough to finish the 4-step tutor wizard
 
 // Upsert: this email may not have a row yet. Resets attempts on every fresh
 // send (mirrors savePasswordResetToken), but deliberately leaves verified_at/
@@ -98,6 +97,4 @@ module.exports = {
     markEmailVerified,
     isEmailCurrentlyVerified,
     clearEmailVerification,
-    MAX_VERIFY_ATTEMPTS,
-    VERIFIED_GRACE_MS,
 };

@@ -1,2 +1,0 @@
-// Tutor Model
-module.exports = {};

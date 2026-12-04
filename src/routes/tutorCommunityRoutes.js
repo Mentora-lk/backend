@@ -19,10 +19,7 @@ const upload = multer({
 router.use(protect);
 
 // Test route - no upload needed
-router.get('/test', (req, res) => {
-  console.log('✅ Test route hit - authentication working');
-  res.json({ message: 'Tutor routes are working', user: req.user });
-});
+router.get('/test', tutorCommunityController.testRoute);
 
 // router.use(authorize('tutor')); // Uncomment and adjust role string if roleMiddleware is needed
 

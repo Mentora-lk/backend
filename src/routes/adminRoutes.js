@@ -1,21 +1,9 @@
 const express = require('express');
 const adminController = require('../controllers/adminController');
-const jwt = require('jsonwebtoken');
+const { protectAdmin } = require('../middleware/authMiddleware');
 const router = express.Router();
 
-router.use((req, res, next) => {
-  try {
-    const token = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
-    const admin = jwt.verify(token, process.env.JWT_SECRET);
-    if (!admin.id || admin.role !== 'admin' || admin.purpose !== 'admin_session') {
-      return res.status(403).json({ message: 'Admin access required' });
-    }
-    req.user = admin;
-    next();
-  } catch {
-    res.status(401).json({ message: 'Not authorized, token failed' });
-  }
-});
+router.use(protectAdmin);
 router.get('/dashboard', adminController.getDashboard);
 
 router.get('/tutors',    adminController.getTutors);

@@ -10,7 +10,7 @@ const env = require('./env');
 // notification inserted seconds ago reads "5h ago" on the frontend. Every
 // *_created_at column in this schema (messages, notifications, etc.) is
 // `timestamp without time zone` storing correct UTC wall-clock digits (see
-// `NOW() AT TIME ZONE 'UTC'` in messageController.js/notificationController.js)
+// `NOW() AT TIME ZONE 'UTC'` in messageRepository.js/notificationRepository.js)
 // — the bug is purely in how the driver re-parses them on the way out, so the
 // fix belongs here once, globally, rather than patched into every query.
 types.setTypeParser(1114, (str) => new Date(str.replace(' ', 'T') + 'Z'));

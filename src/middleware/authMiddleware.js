@@ -31,4 +31,18 @@ const authorize = (...roles) => {
     };
 };
 
-module.exports = { protect, authorize };
+const protectAdmin = (req, res, next) => {
+    try {
+        const token = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1];
+        const admin = jwt.verify(token, process.env.JWT_SECRET);
+        if (!admin.id || admin.role !== 'admin' || admin.purpose !== 'admin_session') {
+            return res.status(403).json({ message: 'Admin access required' });
+        }
+        req.user = admin;
+        next();
+    } catch {
+        res.status(401).json({ message: 'Not authorized, token failed' });
+    }
+};
+
+module.exports = { protect, authorize, protectAdmin };

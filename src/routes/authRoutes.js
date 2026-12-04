@@ -1,7 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const { registerStudent, registerTutor, loginUser, loginWithGoogle, googleVerifyForSignup, deleteAccount, forgotPassword, resetPassword, sendEmailVerification, verifyEmailCode } = require('../controllers/authController');
+const {
+    registerStudent, registerTutor, loginUser, loginWithGoogle, googleVerifyForSignup,
+    deleteAccount, forgotPassword, resetPassword, sendEmailVerification, verifyEmailCode,
+    tutorDashboard, studentDashboard,
+} = require('../controllers/authController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 const upload = multer({ storage: multer.memoryStorage() });
@@ -21,17 +25,7 @@ router.post('/forgot-password', forgotPassword);
 router.post('/reset-password', resetPassword);
 router.delete('/account', protect, deleteAccount);
 
-// Existing Tutor Route
-router.get('/tutor-dashboard', protect, authorize('tutor'), (req, res) => {
-    res.json({ message: 'Welcome to the tutor dashboard', userId: req.user.id });
-});
-
-// NEW: Protected Student Route
-router.get('/student-dashboard', protect, authorize('student'), (req, res) => {
-    res.json({ 
-        message: 'Welcome to the student dashboard!',
-        userId: req.user.id 
-    });
-});
+router.get('/tutor-dashboard', protect, authorize('tutor'), tutorDashboard);
+router.get('/student-dashboard', protect, authorize('student'), studentDashboard);
 
 module.exports = router;

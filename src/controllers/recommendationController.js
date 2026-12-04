@@ -9,4 +9,6 @@ const getRecommendations = async (req, res, next) => {
   }
 };
 
-module.exports = { getRecommendations };
+const getStatus = (_req, res) => res.json({ status: 'success', endpoint: 'POST /api/recommendations' });
+
+module.exports = { getRecommendations, getStatus };
